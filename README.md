@@ -20,7 +20,7 @@ The app features an interactive **AI Reflection & Analysis Hub** equipped with a
 - 🏷️ **Compound Topics & Tags**: Discovers compound themes (`career · excited`) and `#subtopics`.
 - 💬 **Custom AI Prompts**: Ask any free-form question against your journal entry.
 
-Entries, life pillars, and API keys are stored in your browser's local storage (not encrypted); the app does not use its own backend. When you run an analysis with Gemini or OpenAI, the relevant journal text is sent to that provider. To avoid sending entries to a hosted AI service, choose **Off** or use a local AI server such as Ollama or llama.cpp running on your own machine. Your AI provider's data policies then apply.
+Entries and life pillars are stored in your browser's local storage. Provider API keys are encrypted in-browser with AES-GCM using a passphrase-derived key (PBKDF2-SHA-256, 250,000 iterations) and are never persisted in plain text; leave the passphrase unset to keep keys in memory for the session only. The app does not use its own backend. When you run an analysis with Gemini or OpenAI, the relevant journal text is sent to that provider. To avoid sending entries to a hosted AI service, choose **Off** or use a local AI server such as Ollama or llama.cpp running on your own machine. Your AI provider's data policies then apply.
 
 ---
 

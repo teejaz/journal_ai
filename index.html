@@ -396,7 +396,7 @@
         <span class="ai-tab-logo">&#9675;</span> Off
       </button>
     </div>
-    <p class="ai-hint">Entries and API keys are stored in this browser's local storage and are not encrypted. When you run an analysis with Gemini or OpenAI, the entry text is sent to that provider. Use Off or a local AI server to keep entry text off hosted AI services.</p>
+    <p class="ai-hint">Entries are stored in this browser's local storage. Provider API keys are encrypted with AES-GCM (passphrase-protected) before being stored and are never saved in plain text. When you run an analysis with Gemini or OpenAI, the entry text is sent to that provider. Use Off or a local AI server to keep entry text off hosted AI services.</p>
 
     <!-- Gemini Panel -->
     <div class="ai-panel" id="panelGemini">
@@ -516,6 +516,17 @@
       <span class="ai-hint">This persona guides all AI analysis, coaching, reflection lenses, and life pillar extractions.</span>
     </div>
 
+    <!-- API Key Encryption -->
+    <div class="ai-field-group" style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
+      <label class="ai-label">&#128273; Encrypt stored API keys</label>
+      <input type="password" id="keyPassphrase" class="ai-input" placeholder="Encryption passphrase (min 8 characters)" autocomplete="new-password" />
+      <input type="password" id="keyPassphraseConfirm" class="ai-input" placeholder="Confirm passphrase" autocomplete="new-password" style="margin-top:6px" />
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:6px">
+        <span class="ai-hint" id="encStatusHint">Keys are encrypted with AES-GCM before being saved to this browser. Leave blank to keep keys in memory only.</span>
+        <button class="btn-secondary" id="lockKeysBtn" style="font-size:.7rem;padding:6px 10px;white-space:nowrap">&#128274; Lock now</button>
+      </div>
+    </div>
+
     <!-- Connection Status & Actions -->
     <div class="ai-status-row">
       <span class="ai-status-dot" id="aiStatusDot"></span>
@@ -524,6 +535,27 @@
     <div class="modal-actions" style="margin-top:18px">
       <button class="btn-secondary" id="testAiBtn">Test Connection</button>
       <button class="btn-primary" id="saveAiSettings" style="font-size:.85rem;padding:9px 22px">Save &amp; Apply</button>
+    </div>
+  </div>
+</div>
+
+<!-- API Key Unlock Modal -->
+<div class="modal-overlay hidden" id="unlockModal">
+  <div class="modal-card" style="max-width:380px">
+    <div class="topics-modal-header">
+      <div class="topics-modal-title">&#128272; Unlock encrypted keys</div>
+      <button class="btn-icon" id="unlockClose" title="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <p class="topics-modal-sub">Enter your encryption passphrase to use your saved AI provider keys.</p>
+    <div class="ai-field-group">
+      <input type="password" id="unlockPass" class="ai-input" placeholder="Encryption passphrase" autocomplete="off" />
+      <span class="ai-hint" id="unlockErr" style="color:#e5484d"></span>
+    </div>
+    <div class="modal-actions" style="margin-top:14px">
+      <button class="btn-secondary" id="unlockSkipBtn">Skip for now</button>
+      <button class="btn-primary" id="unlockSubmit" style="font-size:.85rem;padding:9px 22px">Unlock</button>
     </div>
   </div>
 </div>

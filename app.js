@@ -8,6 +8,7 @@
 const STORAGE_KEY = 'folio_entries_v2';
 const PREFS_KEY   = 'folio_prefs_v1';
 const AI_KEY      = 'folio_ai_cfg_v1';
+const AI_ENC_KEY  = 'folio_ai_cfg_enc_v1';
 
 const STOP_WORDS = new Set([
   'a','an','the','and','or','but','in','on','at','to','for','of','with',
@@ -108,16 +109,155 @@ let aiConfig = {
 // Safe DOM Helper
 const byId = id => document.getElementById(id);
 
-// ─── LOCAL STORAGE HELPERS ────────────────────────────────────────────────────
+// ─── ENCRYPTED AI-KEY STORAGE (AES-GCM + PBKDF2 passphrase) ──────────────────
+// Provider API keys are encrypted in the browser before touching localStorage.
+// Plaintext keys are never persisted: with no passphrase set, only non-secret
+// preferences are written to disk and keys live in memory for the session.
+const SECRET_FIELDS = ['geminiKey', 'openaiKey', 'llamacppKey'];
+const cryptoState = { key: null, salt: null, saltBytes: null };
+let aiKeysLocked = false;
+
+function b64encode(buf){
+  const bytes = new Uint8Array(buf); let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+}
+function b64decode(str){
+  const bin = atob(str); const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function deriveCryptoKey(passphrase, saltBytes){
+  const baseKey = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 250000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+function readEncBlob(){
+  try { return JSON.parse(localStorage.getItem(AI_ENC_KEY) || 'null'); } catch(e) { return null; }
+}
+
+function persistPlainPrefs(){
+  const clone = Object.assign({}, aiConfig);
+  SECRET_FIELDS.forEach(f => clone[f] = '');
+  try { localStorage.setItem(AI_KEY, JSON.stringify(clone)); } catch(e) {}
+}
+
+function updateEncHint(msg){
+  const el = byId('encStatusHint');
+  if (el) el.textContent = msg;
+}
+
+async function saveAiConfig(){
+  try {
+    if (cryptoState.key && cryptoState.saltBytes) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const plaintext = new TextEncoder().encode(JSON.stringify(aiConfig));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoState.key, plaintext);
+      localStorage.setItem(AI_ENC_KEY, JSON.stringify({
+        v: 1, alg: 'AES-GCM', kdf: 'PBKDF2-SHA256-250k',
+        provider: aiConfig.provider,
+        salt: cryptoState.salt,
+        iv: b64encode(iv),
+        ct: b64encode(ct)
+      }));
+      localStorage.removeItem(AI_KEY);
+      updateEncHint('🔒 Keys saved encrypted (AES-GCM) in this browser.');
+      return;
+    }
+    persistPlainPrefs();
+    const hasSecrets = SECRET_FIELDS.some(f => aiConfig[f]);
+    updateEncHint(hasSecrets
+      ? '⚠️ No passphrase set — API keys are held in memory only and are NOT saved. Set a passphrase below to persist them encrypted.'
+      : 'Set a passphrase below to store API keys encrypted (AES-GCM). Without one, keys stay in memory only.');
+  } catch(e) {
+    updateEncHint('⚠️ Encrypted save failed: ' + (e && e.message ? e.message : e));
+    persistPlainPrefs();
+  }
+}
+
 function loadAiConfig() {
+  const enc = readEncBlob();
+  if (enc) {
+    if (enc.provider) { aiConfig.provider = enc.provider; selectedProvider = enc.provider; }
+    aiKeysLocked = true;
+    return; // secrets stay locked until the user unlocks with the passphrase
+  }
   try {
     const saved = JSON.parse(localStorage.getItem(AI_KEY) || '{}');
     Object.assign(aiConfig, saved);
     if (saved.provider) selectedProvider = saved.provider;
+    // Immediately harden legacy storage: strip any secret fields from disk.
+    persistPlainPrefs();
   } catch(e) {}
 }
-function saveAiConfig() {
-  try { localStorage.setItem(AI_KEY, JSON.stringify(aiConfig)); } catch(e) {}
+
+async function applySecurityInputs(){
+  const p1 = byId('keyPassphrase')?.value || '';
+  const p2 = byId('keyPassphraseConfirm')?.value || '';
+  if (!p1 && !p2) return true;
+  if (p1 !== p2) { alert('Passphrase fields do not match — keys were not saved encrypted.'); return false; }
+  if (p1.length < 8) { alert('Encryption passphrase must be at least 8 characters.'); return false; }
+  cryptoState.saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  cryptoState.salt = b64encode(cryptoState.saltBytes);
+  cryptoState.key = await deriveCryptoKey(p1, cryptoState.saltBytes);
+  ['keyPassphrase', 'keyPassphraseConfirm'].forEach(id => { const el = byId(id); if (el) el.value = ''; });
+  aiKeysLocked = false;
+  updateEncHint('🔒 Passphrase set — API keys will be saved encrypted (AES-GCM).');
+  return true;
+}
+
+function showUnlockModal(msg){
+  const modal = byId('unlockModal'); if (!modal) return;
+  const err = byId('unlockErr'); if (err) err.textContent = msg || '';
+  const input = byId('unlockPass'); if (input) input.value = '';
+  modal.classList.remove('hidden');
+  setTimeout(() => input && input.focus(), 60);
+}
+function hideUnlockModal(){ byId('unlockModal')?.classList.add('hidden'); }
+
+async function attemptUnlock(){
+  const pass = byId('unlockPass')?.value || '';
+  const err = byId('unlockErr');
+  if (!pass) { if (err) err.textContent = 'Enter your passphrase.'; return; }
+  const blob = readEncBlob(); if (!blob) { hideUnlockModal(); return; }
+  try {
+    const saltBytes = b64decode(blob.salt);
+    cryptoState.saltBytes = saltBytes;
+    cryptoState.salt = blob.salt;
+    cryptoState.key = await deriveCryptoKey(pass, saltBytes);
+    const pt = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: b64decode(blob.iv) },
+      cryptoState.key,
+      b64decode(blob.ct)
+    );
+    Object.assign(aiConfig, JSON.parse(new TextDecoder().decode(pt)));
+    if (aiConfig.provider) selectedProvider = aiConfig.provider;
+    aiKeysLocked = false;
+    hideUnlockModal();
+    updateAiStatus(); updateAiBtnLabel();
+    saveAiConfig();
+  } catch(e) {
+    cryptoState.key = null; cryptoState.saltBytes = null; cryptoState.salt = null;
+    if (err) err.textContent = 'Wrong passphrase — try again.';
+  }
+}
+
+function lockKeysNow(){
+  cryptoState.key = null; cryptoState.saltBytes = null; cryptoState.salt = null;
+  SECRET_FIELDS.forEach(f => aiConfig[f] = '');
+  aiKeysLocked = !!readEncBlob();
+  persistPlainPrefs();
+  updateEncHint('🔒 Keys locked for this session. Enter the passphrase after reloading to use them again.');
+  updateAiStatus(); updateAiBtnLabel();
 }
 
 function loadEntries() {
@@ -975,6 +1115,10 @@ function generateLocalLensText(promptInstruction, content) {
 
 // ─── AI SETTINGS MODAL HANDLERS ───────────────────────────────────────────────
 function openAiSettings() {
+  if (readEncBlob() && !cryptoState.key) {
+    showUnlockModal('Enter your encryption passphrase to access your saved AI keys.');
+    return;
+  }
   loadAiConfig();
   selectedProvider = aiConfig.provider || 'gemini';
 
@@ -1101,6 +1245,9 @@ function updateAiStatus(state = 'idle', customMsg = '') {
 async function testAiConnection() {
   updateAiStatus('testing');
 
+  const secOk = await applySecurityInputs();
+  if (!secOk) return;
+
   // Read current input values
   const gKey   = byId('geminiKey')?.value.trim() || '';
   const gModel = byId('geminiModel')?.value || 'gemini-3.6-flash';
@@ -1159,7 +1306,10 @@ async function testAiConnection() {
   }
 }
 
-function saveAiSettingsHandler() {
+async function saveAiSettingsHandler() {
+  const secOk = await applySecurityInputs();
+  if (!secOk) return;
+
   const oSelect = byId('openaiModel');
   const oCustom = byId('openaiCustomModel');
   const oModel = (oSelect?.value === 'custom' ? oCustom?.value.trim() : oSelect?.value) || oCustom?.value.trim() || 'gpt-4o-mini';
@@ -2957,6 +3107,9 @@ function init() {
   loadEntries();
   loadPrefs();
   loadAiConfig();
+  if (readEncBlob()) {
+    setTimeout(() => showUnlockModal('Enter your encryption passphrase to unlock your saved AI keys.'), 400);
+  }
 
   // Create Welcome entry if empty
   if (entries.length === 0) {
@@ -3077,6 +3230,11 @@ Folio is your personal, private journaling space. Everything saves automatically
   byId('aiSettingsBtn')?.addEventListener('click', openAiSettings);
   byId('closeAiSettings')?.addEventListener('click', () => byId('aiSettingsModal')?.classList.add('hidden'));
   byId('aiSettingsModal')?.addEventListener('click', e => { if (e.target === byId('aiSettingsModal')) byId('aiSettingsModal')?.classList.add('hidden'); });
+  byId('unlockSubmit')?.addEventListener('click', attemptUnlock);
+  byId('unlockPass')?.addEventListener('keydown', e => { if (e.key === 'Enter') attemptUnlock(); });
+  byId('unlockClose')?.addEventListener('click', hideUnlockModal);
+  byId('unlockSkipBtn')?.addEventListener('click', hideUnlockModal);
+  byId('lockKeysBtn')?.addEventListener('click', lockKeysNow);
 
   // AI Settings Tabs
   document.querySelectorAll('.ai-tab').forEach(tab => {
