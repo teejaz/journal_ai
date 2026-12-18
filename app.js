@@ -110,14 +110,33 @@ const byId = id => document.getElementById(id);
 
 // ─── LOCAL STORAGE HELPERS ────────────────────────────────────────────────────
 function loadAiConfig() {
+  let saved = {};
   try {
-    const saved = JSON.parse(localStorage.getItem(AI_KEY) || '{}');
-    Object.assign(aiConfig, saved);
-    if (saved.provider) selectedProvider = saved.provider;
+    saved = JSON.parse(localStorage.getItem(AI_KEY) || '{}') || {};
   } catch(e) {}
+
+  const hadSavedKeys = ['geminiKey', 'openaiKey', 'llamacppKey']
+    .some(key => Object.prototype.hasOwnProperty.call(saved, key));
+  Object.assign(aiConfig, saved);
+  aiConfig.geminiKey = '';
+  aiConfig.openaiKey = '';
+  aiConfig.llamacppKey = '';
+  if (saved.provider) selectedProvider = saved.provider;
+  if (hadSavedKeys) {
+    try { localStorage.removeItem(AI_KEY); } catch(e) {
+      console.error('Unable to remove previously saved API keys.', e);
+    }
+    saveAiConfig();
+  }
 }
 function saveAiConfig() {
-  try { localStorage.setItem(AI_KEY, JSON.stringify(aiConfig)); } catch(e) {}
+  const persistedConfig = { ...aiConfig };
+  delete persistedConfig.geminiKey;
+  delete persistedConfig.openaiKey;
+  delete persistedConfig.llamacppKey;
+  try { localStorage.setItem(AI_KEY, JSON.stringify(persistedConfig)); } catch(e) {
+    console.error('Unable to save AI settings.', e);
+  }
 }
 
 function loadEntries() {
@@ -975,7 +994,6 @@ function generateLocalLensText(promptInstruction, content) {
 
 // ─── AI SETTINGS MODAL HANDLERS ───────────────────────────────────────────────
 function openAiSettings() {
-  loadAiConfig();
   selectedProvider = aiConfig.provider || 'gemini';
 
   const gKey   = byId('geminiKey');
